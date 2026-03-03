@@ -1,0 +1,10 @@
+id,name,type,key_bits,block_bits,rounds,year
+1,DES,Feistel,56,64,16,1977
+2,3DES-128,Feistel,112,64,48,1998
+3,3DES-192,Feistel,168,64,48,1998
+4,DEAL-128,Feistel,128,128,6,1998
+5,DEAL-256,Feistel,256,128,8,1998
+6,RC4,Stream,128,1,256,1987
+7,RC5-16,Feistel,64,32,12,1994
+8,RC5-32,Feistel,128,64,12,1994
+9,RC5-64,Feistel,192,128,12,1994

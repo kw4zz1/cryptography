@@ -1,0 +1,23 @@
+The Data Encryption Standard (DES) is a symmetric-key block cipher.
+It was selected as an official Federal Information Processing Standard
+for the United States in 1977. DES operates on 64-bit blocks using a
+56-bit key and 16 Feistel rounds. Despite being considered insecure
+today due to its short key length, DES laid the foundation for modern
+symmetric encryption and influenced countless subsequent algorithms.
+
+Triple DES (3DES) extends DES by applying the cipher three times to
+each data block using two or three different keys, providing 112 or
+168 bits of effective security. The EDE (Encrypt-Decrypt-Encrypt)
+construction ensures backward compatibility with single DES when all
+three keys are identical.
+
+DEAL (Data Encryption Algorithm with Larger blocks) is a Feistel
+cipher designed by Lars Knudsen. It uses a full DES invocation as its
+round function and operates on 128-bit blocks with key sizes of 128,
+192, or 256 bits, applying 6 or 8 rounds depending on the key length.
+
+RC5 is a parameterized block cipher designed by Ronald Rivest. It is
+notable for its simplicity and its heavy use of data-dependent rotations.
+RC5 parameters are: word size w (16, 32, or 64 bits), number of rounds r,
+and key length b bytes. The algorithm uses only three operations: XOR,
+addition modulo 2^w, and left rotation.

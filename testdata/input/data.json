@@ -1,0 +1,13 @@
+{
+  "project": "Cryptography Course",
+  "algorithms": [
+    { "name": "DES",     "type": "block",  "keyBits": 56,  "blockBits": 64,  "rounds": 16 },
+    { "name": "3DES",    "type": "block",  "keyBits": 112, "blockBits": 64,  "rounds": 48 },
+    { "name": "DEAL",    "type": "block",  "keyBits": 128, "blockBits": 128, "rounds": 6  },
+    { "name": "RC4",     "type": "stream", "keyBits": 128, "blockBits": 1,   "rounds": 256},
+    { "name": "RC5-32",  "type": "block",  "keyBits": 128, "blockBits": 64,  "rounds": 12 }
+  ],
+  "modes": ["ECB","CBC","PCBC","CFB","OFB","CTR","RandomDelta"],
+  "paddings": ["Zeros","ANSI X9.23","PKCS7","ISO 10126"],
+  "notes": "All block ciphers support all 7 modes and all 4 paddings."
+}
