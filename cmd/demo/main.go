@@ -14,8 +14,11 @@ import (
 	"courseproject/deal"
 	"courseproject/des"
 	"courseproject/dh"
+	"courseproject/internal/gf256"
 	"courseproject/rc4"
 	"courseproject/rc5"
+	"courseproject/rijndael"
+	myrsa "courseproject/rsa"
 	"courseproject/tdes"
 )
 
@@ -504,7 +507,291 @@ func selfTests() {
 	} else {
 		fail++
 	}
+
+	rok, rfail := rijndaelSelfTests()
+	ok += rok
+	fail += rfail
+
 	fmt.Printf("  result: %d OK,  %d FAIL\n", ok, fail)
+}
+
+func rijndaelMenu() {
+	fmt.Println()
+
+	blockIdx := pick("Block size:", []string{"128 bits (16 B)", "192 bits (24 B)", "256 bits (32 B)"})
+	blockBits := []int{128, 192, 256}[blockIdx]
+
+	keyIdx := pick("Key size:", []string{"128 bits (16 B)", "192 bits (24 B)", "256 bits (32 B)"})
+	keyBits := []int{128, 192, 256}[keyIdx]
+
+	irrPolys := gf256.AllIrreducible()
+	polyOpts := make([]string, len(irrPolys))
+	for i, p := range irrPolys {
+		star := ""
+		if p == rijndael.DefaultMod {
+			star = "  ← AES default"
+		}
+		polyOpts[i] = fmt.Sprintf("0x%02X%s", p, star)
+	}
+	polyIdx := pick(fmt.Sprintf("Irreducible polynomial mod GF(2^8) (%d total):", len(irrPolys)), polyOpts)
+	mod := irrPolys[polyIdx]
+
+	r, err := rijndael.New(blockBits, keyBits, mod)
+	if err != nil {
+		fmt.Println("  error:", err)
+		return
+	}
+
+	mi := pick("Mode:", modeLabels)
+	pi := pick("Padding:", padLabels)
+	key := readKeyHex(keyBits / 8)
+	iv := defaultIV(blockBits / 8)
+	mode := modeVals[mi]
+	pad := padVals[pi]
+
+	fmt.Printf("\n  Rijndael  block=%d  key=%d  mod=0x%02X  mode=%s  padding=%s\n  key: %X\n\n",
+		blockBits, keyBits, mod, modeLabels[mi], padLabels[pi], key)
+
+	ctx := cipher.NewCipherContext(r, key, mode, pad, iv)
+
+	for {
+		op := pick("Operation:", []string{
+			"Encrypt text -> ciphertext hex",
+			"Decrypt hex  -> plaintext",
+			"Encrypt file from testdata/input",
+			"Decrypt file from testdata/output",
+			"Show all 30 irreducible polynomials",
+			"Back",
+		})
+		fmt.Println()
+		switch op {
+		case 0:
+			text := readLine("  plaintext: ")
+			res := <-ctx.Encrypt([]byte(text))
+			if res.Err != nil {
+				fmt.Println("  error:", res.Err)
+			} else {
+				fmt.Printf("  ciphertext (%d bytes): %X\n", len(res.Data), res.Data)
+			}
+		case 1:
+			h := readLine("  ciphertext hex: ")
+			data, err := hex.DecodeString(strings.ReplaceAll(h, " ", ""))
+			if err != nil {
+				fmt.Println("  invalid hex:", err)
+				continue
+			}
+			res := <-ctx.Decrypt(data)
+			if res.Err != nil {
+				fmt.Println("  error:", res.Err)
+			} else {
+				fmt.Printf("  plaintext (%d bytes): %q\n", len(res.Data), res.Data)
+			}
+		case 2:
+			ensureOut()
+			src := pickFile(inputDir, "Source file:")
+			dst := encOutPath(src)
+			origData, err := os.ReadFile(src)
+			if err != nil {
+				fmt.Println("  read error:", err)
+				continue
+			}
+			res := <-ctx.Encrypt(origData)
+			if res.Err != nil {
+				fmt.Println("  encrypt error:", res.Err)
+				continue
+			}
+			if e := os.WriteFile(dst, res.Data, 0644); e != nil {
+				fmt.Println("  write error:", e)
+				continue
+			}
+			fmt.Printf("  original:  %s  (%d B)\n", src, len(origData))
+			fmt.Printf("  encrypted: %s  (%d B)\n", dst, len(res.Data))
+			fmt.Printf("  preview:   %s\n", previewBytes(res.Data))
+		case 3:
+			ensureOut()
+			src := pickFile(outputDir, "Encrypted file:")
+			dst := decOutPath(src)
+			encData, err := os.ReadFile(src)
+			if err != nil {
+				fmt.Println("  read error:", err)
+				continue
+			}
+			res := <-ctx.Decrypt(encData)
+			if res.Err != nil {
+				fmt.Println("  decrypt error:", res.Err)
+				continue
+			}
+			if e := os.WriteFile(dst, res.Data, 0644); e != nil {
+				fmt.Println("  write error:", e)
+				continue
+			}
+			fmt.Printf("  decrypted: %s  (%d B)\n", dst, len(res.Data))
+			fmt.Printf("  preview:   %s\n", previewBytes(res.Data))
+			origName := strings.TrimSuffix(filepath.Base(src), ".enc")
+			origPath := filepath.Join(inputDir, origName)
+			if origData, e := os.ReadFile(origPath); e == nil {
+				if bytes.Equal(origData, res.Data) {
+					fmt.Printf("  vs original %s: match OK\n", origPath)
+				} else {
+					fmt.Printf("  vs original %s: MISMATCH\n", origPath)
+				}
+			}
+		case 4:
+			fmt.Printf("  All %d irreducible polynomials over GF(2^8):\n", len(irrPolys))
+			for i, p := range irrPolys {
+				star := ""
+				if p == rijndael.DefaultMod {
+					star = "  ← AES default"
+				}
+				fmt.Printf("  [%2d] 0x%02X%s\n", i+1, p, star)
+			}
+		case 5:
+			return
+		}
+		fmt.Println()
+	}
+}
+
+func rijndaelSelfTests() (ok, fail int) {
+	blockSizes := []int{128, 192, 256}
+	keySizes := []int{128, 192, 256}
+	irrPolys := gf256.AllIrreducible()
+	samplePolys := []byte{irrPolys[0], irrPolys[len(irrPolys)/2], irrPolys[len(irrPolys)-1]}
+	pt := []byte("Rijndael self-test plaintext 123")
+
+	for _, mod := range samplePolys {
+		for _, bb := range blockSizes {
+			for _, kb := range keySizes {
+				r, err := rijndael.New(bb, kb, mod)
+				if err != nil {
+					fail++
+					continue
+				}
+				key := make([]byte, kb/8)
+				for i := range key {
+					key[i] = byte(i + 1)
+				}
+				iv := defaultIV(bb / 8)
+				for mi, mode := range modeVals {
+					for pi, pad := range padVals {
+						ctx := cipher.NewCipherContext(r, key, mode, pad, iv)
+						enc := <-ctx.Encrypt(pt)
+						if enc.Err != nil {
+							fmt.Printf("  FAIL Rijndael b=%d k=%d mod=0x%02X / %s / %s: %v\n",
+								bb, kb, mod, modeLabels[mi], padLabels[pi], enc.Err)
+							fail++
+							continue
+						}
+						r2, _ := rijndael.New(bb, kb, mod)
+						ctx2 := cipher.NewCipherContext(r2, key, mode, pad, iv)
+						dec := <-ctx2.Decrypt(enc.Data)
+						if dec.Err != nil || !bytes.Equal(pt, dec.Data) {
+							fmt.Printf("  FAIL Rijndael b=%d k=%d mod=0x%02X / %s / %s\n",
+								bb, kb, mod, modeLabels[mi], padLabels[pi])
+							fail++
+						} else {
+							ok++
+						}
+					}
+				}
+			}
+		}
+	}
+	return
+}
+
+func rsaMenu() {
+	fmt.Println()
+
+	testIdx := pick("Primality test:", []string{
+		"Fermat",
+		"Solovay-Strassen",
+		"Miller-Rabin  (recommended)",
+	})
+	testType := []myrsa.PrimalityTestType{
+		myrsa.Fermat, myrsa.SolovayStrassen, myrsa.MillerRabin,
+	}[testIdx]
+
+	bitsIdx := pick("Key size:", []string{
+		"512 bits   (fast, for demo)",
+		"1024 bits",
+	})
+	keyBits := []int{512, 1024}[bitsIdx]
+
+	svc := myrsa.NewService(testType, 0.9999, keyBits)
+	wienerSvc := myrsa.NewWienerService()
+
+	fmt.Printf("\n--- step 1: key generation (%d-bit) ---\n", keyBits)
+	fmt.Println("  generating key pair...")
+	kp := svc.KeyGen.GenerateKeyPair()
+	fmt.Printf("  n  = %X\n", kp.Public.N)
+	fmt.Printf("  e  = %d\n", kp.Public.E)
+	fmt.Printf("  d  (%d bits, secret)\n", kp.Private.D.BitLen())
+
+	fmt.Printf("\n--- step 2: encrypt a file ---\n")
+	ensureOut()
+	src := pickFile(inputDir, "  File to encrypt:")
+	origData, err := os.ReadFile(src)
+	if err != nil {
+		fmt.Println("  read error:", err)
+		return
+	}
+	encPath := encOutPath(src)
+	if e := <-svc.EncryptFile(src, encPath, kp.Public); e != nil {
+		fmt.Println("  encrypt error:", e)
+		return
+	}
+	encData, _ := os.ReadFile(encPath)
+	fmt.Printf("  original:  %s  (%d B)\n", src, len(origData))
+	fmt.Printf("  encrypted: %s  (%d B)\n", encPath, len(encData))
+	fmt.Printf("  preview ciphertext:  %s\n", previewBytes(encData[8:]))
+
+	fmt.Printf("\n--- step 3: decrypt the file ---\n")
+	decPath := decOutPath(encPath)
+	if e := <-svc.DecryptFile(encPath, decPath, kp.Private); e != nil {
+		fmt.Println("  decrypt error:", e)
+		return
+	}
+	decData, _ := os.ReadFile(decPath)
+	fmt.Printf("  decrypted: %s  (%d B)\n", decPath, len(decData))
+	fmt.Printf("  preview decrypted:   %s\n", previewBytes(decData))
+
+	fmt.Printf("\n--- step 4: verification ---\n")
+	if bytes.Equal(origData, decData) {
+		fmt.Println("  original == decrypted: OK")
+	} else {
+		fmt.Println("  original != decrypted: FAIL")
+	}
+
+	fmt.Printf("\n--- step 5: Wiener attack on strong key (should fail) ---\n")
+	res := wienerSvc.Attack(kp.Public.E, kp.Public.N)
+	fmt.Printf("  convergents computed: %d\n", len(res.Convergents))
+	if res.D != nil {
+		fmt.Printf("  attack SUCCEEDED (unexpected): d = %X\n", res.D)
+	} else {
+		fmt.Println("  attack failed — key is protected  OK")
+	}
+
+	fmt.Printf("\n--- step 6: Wiener attack on deliberately weak key ---\n")
+	fmt.Println("  generating 512-bit weak key (d < 2^20)...")
+	weakSvc := myrsa.NewService(myrsa.MillerRabin, 0.9999, 512)
+	wPub, wPriv := weakSvc.KeyGen.GenerateWeakKey()
+	fmt.Printf("  weak n  = %X\n", wPub.N)
+	fmt.Printf("  weak e  = %X\n", wPub.E)
+	fmt.Printf("  actual d = %d  (%d bits, secret)\n", wPriv.D, wPriv.D.BitLen())
+	wRes := wienerSvc.Attack(wPub.E, wPub.N)
+	fmt.Printf("  convergents computed: %d\n", len(wRes.Convergents))
+	if wRes.D != nil {
+		fmt.Printf("  attack SUCCEEDED: recovered d = %d\n", wRes.D)
+		fmt.Printf("  φ(n) = %X\n", wRes.PhiN)
+		if wRes.D.Cmp(wPriv.D) == 0 {
+			fmt.Println("  recovered d == actual d: OK")
+		} else {
+			fmt.Println("  recovered d != actual d: MISMATCH")
+		}
+	} else {
+		fmt.Println("  attack failed (unexpected for weak key)")
+	}
 }
 
 func main() {
@@ -517,6 +804,8 @@ func main() {
 			"Block cipher  (DES / 3DES / DEAL / RC5)",
 			"Stream cipher (RC4)",
 			"Diffie-Hellman key exchange",
+			"Rijndael  (AES / all block+key sizes / all polynomials)",
+			"RSA  (encrypt / decrypt / Wiener attack)",
 			"Self-tests",
 			"Exit",
 		})
@@ -528,8 +817,12 @@ func main() {
 		case 2:
 			dhMenu()
 		case 3:
-			selfTests()
+			rijndaelMenu()
 		case 4:
+			rsaMenu()
+		case 5:
+			selfTests()
+		case 6:
 			return
 		}
 	}
